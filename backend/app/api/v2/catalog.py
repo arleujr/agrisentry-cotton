@@ -163,14 +163,17 @@ async def list_cultivars(
                       OR link.valid_until >= CURRENT_DATE
                   )
             ) AS stack_data ON TRUE
-            WHERE (:crop_id IS NULL OR cultivar.crop_id = :crop_id)
+            WHERE (
+                CAST(:crop_id AS UUID) IS NULL
+                OR cultivar.crop_id = CAST(:crop_id AS UUID)
+            )
               AND (
-                  :company_id IS NULL
+                  CAST(:company_id AS UUID) IS NULL
                   OR EXISTS (
                       SELECT 1
                       FROM catalog.cultivar_company_roles AS selected_role
                       WHERE selected_role.cultivar_id = cultivar.id
-                        AND selected_role.company_id = :company_id
+                        AND selected_role.company_id = CAST(:company_id AS UUID)
                         AND selected_role.valid_from <= CURRENT_DATE
                         AND (
                             selected_role.valid_until IS NULL
@@ -202,13 +205,14 @@ async def list_cultivars(
 @router.get("/technology-stacks")
 async def list_technology_stacks(
     session: TenantSessionDep,
+    crop_id: UUID | None = Query(default=None),
     cultivar_id: UUID | None = Query(default=None),
     q: str | None = Query(default=None, max_length=100),
 ) -> list[dict[str, Any]]:
     normalized_q = (q or "").strip().lower()
     cache_key = (
         "catalog:technology-stacks:"
-        f"cultivar={cultivar_id}:q={normalized_q}"
+        f"crop={crop_id}:cultivar={cultivar_id}:q={normalized_q}"
     )
     return await _cached_query(
         session,
@@ -257,17 +261,31 @@ async def list_technology_stacks(
                 WHERE link.technology_stack_id = stack.id
             ) AS event_data ON TRUE
             WHERE (
-                :cultivar_id IS NULL
+                CAST(:crop_id AS UUID) IS NULL
                 OR EXISTS (
                     SELECT 1
-                    FROM catalog.cultivar_technology_stacks AS cultivar_stack
-                    WHERE cultivar_stack.cultivar_id = :cultivar_id
-                      AND cultivar_stack.technology_stack_id = stack.id
-                      AND cultivar_stack.verification_status IN (
+                    FROM catalog.cultivar_technology_stacks AS crop_stack
+                    JOIN catalog.cultivars AS crop_cultivar
+                      ON crop_cultivar.id = crop_stack.cultivar_id
+                    WHERE crop_cultivar.crop_id = CAST(:crop_id AS UUID)
+                      AND crop_stack.technology_stack_id = stack.id
+                      AND crop_stack.verification_status IN (
                           'APPROVED', 'PUBLISHED'
                       )
                 )
             )
+              AND (
+                  CAST(:cultivar_id AS UUID) IS NULL
+                  OR EXISTS (
+                      SELECT 1
+                      FROM catalog.cultivar_technology_stacks AS cultivar_stack
+                      WHERE cultivar_stack.cultivar_id = CAST(:cultivar_id AS UUID)
+                        AND cultivar_stack.technology_stack_id = stack.id
+                        AND cultivar_stack.verification_status IN (
+                            'APPROVED', 'PUBLISHED'
+                        )
+                  )
+              )
               AND (
                   :query = ''
                   OR lower(stack.code) LIKE '%' || :query || '%'
@@ -277,6 +295,7 @@ async def list_technology_stacks(
             ORDER BY stack.code
         """,
         parameters={
+            "crop_id": crop_id,
             "cultivar_id": cultivar_id,
             "query": normalized_q,
         },
@@ -323,12 +342,12 @@ async def list_biological_targets(
                 OR target.category::TEXT = :category
             )
               AND (
-                  :crop_id IS NULL
+                  CAST(:crop_id AS UUID) IS NULL
                   OR EXISTS (
                       SELECT 1
                       FROM agronomy.target_crop_relations AS relation
                       WHERE relation.biological_target_id = target.id
-                        AND relation.crop_id = :crop_id
+                        AND relation.crop_id = CAST(:crop_id AS UUID)
                         AND relation.valid_from <= CURRENT_DATE
                         AND (
                             relation.valid_until IS NULL
