@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import {
+  Activity,
   AlertTriangle,
   ClipboardCheck,
   MapPinned,
@@ -12,34 +13,73 @@ import {
 } from '@lucide/vue';
 import { useRouter } from 'vue-router';
 
-import AlertList from '@/components/dashboard/AlertList.vue';
 import ActionTile from '@/components/dashboard/ActionTile.vue';
-import FieldCard from '@/components/fields/FieldCard.vue';
+import AlertList from '@/components/dashboard/AlertList.vue';
+import FieldOperationsMap from '@/components/dashboard/FieldOperationsMap.vue';
 import LoadingPanel from '@/components/common/LoadingPanel.vue';
 import MetricCard from '@/components/common/MetricCard.vue';
 import PhenologyTimeline from '@/components/phenology/PhenologyTimeline.vue';
 import { api } from '@/services/api';
 import { useCatalogStore } from '@/stores/catalog';
-import type { CropCycleResponse, DashboardAlert, FieldResponse, ScoutingSessionResponse, StageGuideStage } from '@/types/domain';
+import { useOperationalContextStore } from '@/stores/operational-context';
+import type {
+  CropCycleResponse,
+  DashboardAlert,
+  ScoutingSessionResponse,
+  StageGuideStage,
+  UUID,
+} from '@/types/domain';
 import { compactNumber, formatArea } from '@/utils/format';
 
 const router = useRouter();
 const catalog = useCatalogStore();
-const fields = ref<FieldResponse[]>([]);
-const cycles = ref<CropCycleResponse[]>([]);
+const operationalContext = useOperationalContextStore();
 const sessions = ref<ScoutingSessionResponse[]>([]);
 const stages = ref<StageGuideStage[]>([]);
 const isLoading = ref(true);
+const isRefreshingCycle = ref(false);
+let requestVersion = 0;
 
-const activeCycle = computed(() => cycles.value.find((cycle) => cycle.status === 'ACTIVE') ?? cycles.value[0]);
-const totalArea = computed(() => fields.value.reduce((sum, field) => sum + (field.calculated_area_ha ?? field.declared_area_ha ?? 0), 0));
-const detectedCount = computed(() => sessions.value.reduce((sum, session) => sum + session.detected_count, 0));
-const alertCount = computed(() => alerts.value.filter((alert) => alert.severity !== 'success').length);
+const fields = computed(() => operationalContext.fields);
+const activeCycle = computed<CropCycleResponse | null>(
+  () =>
+    operationalContext.selectedCropCycle ??
+    operationalContext.cropCycles.find((cycle) => cycle.status === 'ACTIVE') ??
+    operationalContext.cropCycles[0] ??
+    null,
+);
+const selectedField = computed(() => operationalContext.selectedField);
+const totalArea = computed(() =>
+  fields.value.reduce(
+    (sum, field) => sum + (field.calculated_area_ha ?? field.declared_area_ha ?? 0),
+    0,
+  ),
+);
+const detectedCount = computed(() =>
+  sessions.value.reduce((sum, session) => sum + session.detected_count, 0),
+);
+const alertCount = computed(
+  () => alerts.value.filter((alert) => alert.severity !== 'success').length,
+);
 
 const alerts = computed<DashboardAlert[]>(() => {
   const result: DashboardAlert[] = [];
-  const active = activeCycle.value;
-  if (active?.technology_stack_id) {
+  const cycle = activeCycle.value;
+
+  if (!cycle) {
+    return [
+      {
+        id: 'cycle-missing',
+        severity: 'info',
+        title: 'Selecione ou crie um ciclo agrícola',
+        description: 'O contexto operacional precisa de um ciclo para ativar scouting, fenologia e auditoria.',
+        actionLabel: 'Criar ciclo',
+        to: '/app/crop-cycles/new',
+      },
+    ];
+  }
+
+  if (cycle.technology_stack_id) {
     result.push({
       id: 'refuge',
       severity: 'critical',
@@ -49,6 +89,7 @@ const alerts = computed<DashboardAlert[]>(() => {
       to: '/app/stewardship',
     });
   }
+
   if (detectedCount.value > 0) {
     result.push({
       id: 'scouting',
@@ -59,31 +100,80 @@ const alerts = computed<DashboardAlert[]>(() => {
       to: '/app/scouting',
     });
   }
-  if (active?.cultivar_verification === 'VERIFIED' && active.stack_verification === 'VERIFIED') {
+
+  if (
+    cycle.cultivar_verification === 'VERIFIED' &&
+    cycle.stack_verification === 'VERIFIED'
+  ) {
     result.push({
       id: 'genetics',
       severity: 'success',
-      title: 'Genética verificada no ciclo ativo',
+      title: 'Genética verificada no ciclo selecionado',
       description: 'Cultivar e technology stack estão disponíveis para os checks do Auditor.',
-      to: `/app/crop-cycles/${active.id}`,
+      to: `/app/crop-cycles/${cycle.id}`,
     });
   }
+
+  if (!result.length) {
+    result.push({
+      id: 'clear',
+      severity: 'success',
+      title: 'Nenhuma prioridade crítica neste contexto',
+      description: 'Continue acompanhando scouting, fenologia e histórico operacional.',
+      to: '/app/scouting',
+    });
+  }
+
   return result;
 });
+
+async function loadCycleData(): Promise<void> {
+  const cycle = activeCycle.value;
+  const currentVersion = ++requestVersion;
+  isRefreshingCycle.value = true;
+
+  try {
+    if (!cycle) {
+      sessions.value = [];
+      stages.value = [];
+      return;
+    }
+
+    const [sessionData, stageData] = await Promise.all([
+      api.listScoutingSessions(cycle.id),
+      api.getStageGuide(cycle.crop_id),
+      catalog.load(cycle.crop_id),
+    ]);
+
+    if (currentVersion !== requestVersion) return;
+    sessions.value = sessionData;
+    stages.value = stageData;
+  } finally {
+    if (currentVersion === requestVersion) isRefreshingCycle.value = false;
+  }
+}
 
 async function load(): Promise<void> {
   isLoading.value = true;
   try {
-    fields.value = await api.listFields();
-    cycles.value = await api.listCropCycles();
-    const sessionLists = await Promise.all(cycles.value.map((cycle) => api.listScoutingSessions(cycle.id)));
-    sessions.value = sessionLists.flat();
-    stages.value = await api.getStageGuide(cycles.value[0]?.crop_id);
-    await catalog.load(cycles.value[0]?.crop_id);
+    await operationalContext.load();
+    await loadCycleData();
   } finally {
     isLoading.value = false;
   }
 }
+
+function selectField(fieldId: UUID): void {
+  operationalContext.selectField(fieldId);
+}
+
+watch(
+  () => operationalContext.selectedCropCycleId,
+  (cycleId, previousCycleId) => {
+    if (!operationalContext.loaded || isLoading.value || cycleId === previousCycleId) return;
+    void loadCycleData();
+  },
+);
 
 onMounted(load);
 </script>
@@ -92,10 +182,10 @@ onMounted(load);
   <div class="app-page dashboard-page">
     <header class="page-header dashboard-header">
       <div>
-        <span class="page-kicker"><TrendingUp :size="15" /> Operação em tempo real</span>
-        <h1 class="page-title">Bom dia. O campo pede atenção em três pontos.</h1>
+        <span class="page-kicker"><TrendingUp :size="15" /> Central operacional</span>
+        <h1 class="page-title">Visão operacional da fazenda</h1>
         <p class="page-description">
-          Acompanhe talhões, scouting, genética e stewardship antes de transformar uma observação em operação.
+          Mapa, prioridades, ciclo e fenologia reunidos para orientar a próxima decisão de campo.
         </p>
       </div>
       <div class="page-actions">
@@ -108,83 +198,176 @@ onMounted(load);
       </div>
     </header>
 
-    <LoadingPanel v-if="isLoading" :rows="4" class="card" />
+    <LoadingPanel v-if="isLoading" :rows="5" class="card" />
+
     <template v-else>
-      <section class="grid grid-4 metrics-grid">
-        <MetricCard label="Talhões ativos" :value="fields.length" description="2 áreas no tenant demo" :icon="MapPinned" />
-        <MetricCard label="Área monitorada" :value="formatArea(totalArea)" description="Área calculada e declarada" :icon="Sprout" tone="blue" />
-        <MetricCard label="Detecções recentes" :value="compactNumber(detectedCount)" description="Últimas sessões de scouting" :icon="Microscope" tone="amber" />
-        <MetricCard label="Alertas operacionais" :value="alertCount" description="Genética, refúgio e monitoramento" :icon="AlertTriangle" tone="neutral" />
-      </section>
+      <section class="dashboard-command-grid">
+        <FieldOperationsMap
+          :fields="fields"
+          :selected-field-id="selectedField?.id"
+          :detected-count="detectedCount"
+          @select="selectField"
+          @open="router.push(`/app/fields/${$event}`)"
+        />
 
-      <section class="grid grid-3 action-grid">
-        <ActionTile title="Cadastrar talhão" description="Crie a área permanente, desenhe o polígono e vincule a safra." :icon="Plus" to="/app/fields/new" />
-        <ActionTile title="Registrar scouting" description="Abra uma sessão, identifique o alvo e informe a métrica de monitoramento." :icon="Microscope" to="/app/scouting/new" tone="blue" />
-        <ActionTile title="Auditar intervenção" description="Cruze alvo, genética, modalidade, estágio, clima, histórico e stewardship." :icon="ClipboardCheck" to="/app/auditor" tone="sand" />
-      </section>
-
-      <section class="dashboard-main-grid">
-        <div class="card alerts-card">
-          <div class="card-header">
-            <div>
-              <h2 class="card-title">Prioridades do dia</h2>
-              <p class="card-subtitle">Alertas derivados do estado operacional do tenant.</p>
+        <aside class="dashboard-command-rail">
+          <section class="card priorities-card">
+            <div class="card-header">
+              <div>
+                <span class="rail-eyebrow">Agora</span>
+                <h2 class="card-title">Prioridades do contexto</h2>
+                <p class="card-subtitle">Alertas do talhão e ciclo selecionados.</p>
+              </div>
+              <ShieldAlert :size="21" class="header-icon" />
             </div>
-            <ShieldAlert :size="21" class="header-icon" />
-          </div>
-          <div class="card-body"><AlertList :alerts="alerts" /></div>
-        </div>
-        <div class="card cycle-card">
-          <div class="cycle-cover">
-            <span>Ciclo ativo</span>
-            <strong>{{ activeCycle?.season_code ?? 'Sem safra ativa' }}</strong>
-            <small>{{ activeCycle?.dae ?? '—' }} DAE</small>
-          </div>
-          <div class="cycle-info">
-            <div><span>Cultivar</span><strong>{{ catalog.cultivarName(activeCycle?.cultivar_id) }}</strong></div>
-            <div><span>Tecnologia</span><strong>{{ catalog.stackName(activeCycle?.technology_stack_id) }}</strong></div>
-            <button class="button button-secondary" type="button" @click="activeCycle && router.push(`/app/crop-cycles/${activeCycle.id}`)">Abrir ciclo</button>
-          </div>
-        </div>
+            <div class="card-body">
+              <AlertList :alerts="alerts" />
+            </div>
+          </section>
+
+          <section class="card cycle-brief" :class="{ refreshing: isRefreshingCycle }">
+            <div class="cycle-brief-cover">
+              <div>
+                <span>Ciclo selecionado</span>
+                <strong>{{ activeCycle?.season_code ?? 'Sem ciclo agrícola' }}</strong>
+              </div>
+              <b>{{ activeCycle?.dae ?? '—' }} <small>DAE</small></b>
+            </div>
+            <div class="cycle-brief-body">
+              <div>
+                <span>Talhão</span>
+                <strong>{{ selectedField?.name ?? 'Não selecionado' }}</strong>
+              </div>
+              <div>
+                <span>Cultivar</span>
+                <strong>{{ catalog.cultivarName(activeCycle?.cultivar_id) }}</strong>
+              </div>
+              <div>
+                <span>Tecnologia</span>
+                <strong>{{ catalog.stackName(activeCycle?.technology_stack_id) }}</strong>
+              </div>
+              <button
+                class="button button-secondary"
+                type="button"
+                :disabled="!activeCycle"
+                @click="activeCycle && router.push(`/app/crop-cycles/${activeCycle.id}`)"
+              >
+                Abrir ciclo agrícola
+              </button>
+            </div>
+          </section>
+        </aside>
       </section>
 
-      <PhenologyTimeline :stages="stages" :current-dae="activeCycle?.dae" compact />
+      <section class="grid grid-4 metrics-grid">
+        <MetricCard
+          label="Talhões monitorados"
+          :value="fields.length"
+          description="Áreas disponíveis no mapa"
+          :icon="MapPinned"
+        />
+        <MetricCard
+          label="Área da fazenda"
+          :value="formatArea(totalArea)"
+          description="Soma das áreas calculadas"
+          :icon="Sprout"
+          tone="blue"
+        />
+        <MetricCard
+          label="Detecções no ciclo"
+          :value="compactNumber(detectedCount)"
+          description="Sessões de scouting selecionadas"
+          :icon="Microscope"
+          tone="amber"
+        />
+        <MetricCard
+          label="Prioridades abertas"
+          :value="alertCount"
+          description="Itens que pedem ação"
+          :icon="AlertTriangle"
+          tone="neutral"
+        />
+      </section>
 
-      <section class="fields-section">
-        <div class="section-heading">
-          <div>
-            <span class="page-kicker">Mapa operacional</span>
-            <h2>Talhões do tenant</h2>
-          </div>
-          <button class="button button-ghost" type="button" @click="router.push('/app/fields')">Ver todos</button>
-        </div>
-        <div class="grid grid-2">
-          <FieldCard v-for="field in fields.slice(0, 2)" :key="field.id" :field="field" />
-        </div>
+      <PhenologyTimeline
+        v-if="stages.length"
+        :stages="stages"
+        :current-dae="activeCycle?.dae"
+        compact
+      />
+
+      <section class="grid grid-3 action-grid" aria-label="Ações operacionais rápidas">
+        <ActionTile
+          title="Cadastrar talhão"
+          description="Crie a área permanente, desenhe o polígono e vincule a safra."
+          :icon="Plus"
+          to="/app/fields/new"
+        />
+        <ActionTile
+          title="Registrar scouting"
+          description="Abra uma sessão, identifique o alvo e informe a métrica de monitoramento."
+          :icon="Activity"
+          to="/app/scouting/new"
+          tone="blue"
+        />
+        <ActionTile
+          title="Auditar intervenção"
+          description="Cruze alvo, genética, modalidade, estágio, clima, histórico e stewardship."
+          :icon="ClipboardCheck"
+          to="/app/auditor"
+          tone="sand"
+        />
       </section>
     </template>
   </div>
 </template>
 
 <style scoped>
-.dashboard-page { display: grid; gap: 22px; }
+.dashboard-page { display: grid; gap: 20px; }
 .dashboard-header { margin-bottom: 0; }
-.metrics-grid { gap: 14px; }
-.action-grid { gap: 14px; }
-.dashboard-main-grid { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(300px, .55fr); gap: 18px; }
+.dashboard-command-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(320px, .7fr);
+  align-items: start;
+  gap: 18px;
+}
+.dashboard-command-rail { display: grid; gap: 18px; }
+.priorities-card { overflow: hidden; }
 .header-icon { color: var(--green-600); }
-.cycle-card { overflow: hidden; }
-.cycle-cover { display: grid; min-height: 155px; align-content: end; gap: 4px; padding: 22px; color: #fff; background: radial-gradient(circle at 80% 20%, rgb(255 255 255 / 18%), transparent 10rem), linear-gradient(145deg, #164a3b, #2e7a61); }
-.cycle-cover span { color: #aed4c5; font-size: .7rem; font-weight: 850; letter-spacing: .12em; text-transform: uppercase; }
-.cycle-cover strong { font-size: 1.5rem; }
-.cycle-cover small { color: #d1e7df; }
-.cycle-info { display: grid; gap: 13px; padding: 18px; }
-.cycle-info div { display: grid; gap: 3px; }
-.cycle-info span { color: var(--ink-500); font-size: .7rem; }
-.cycle-info strong { font-size: .84rem; line-height: 1.4; }
-.fields-section { display: grid; gap: 14px; }
-.section-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; }
-.section-heading h2 { margin-bottom: 0; font-size: 1.35rem; }
-@media (max-width: 1050px) { .dashboard-main-grid { grid-template-columns: 1fr; } }
-@media (max-width: 760px) { .dashboard-page { gap: 16px; } }
+.rail-eyebrow { display: block; margin-bottom: 5px; color: var(--green-700); font-size: .65rem; font-weight: 850; letter-spacing: .11em; text-transform: uppercase; }
+.cycle-brief { overflow: hidden; transition: opacity 150ms ease; }
+.cycle-brief.refreshing { opacity: .65; }
+.cycle-brief-cover {
+  display: flex;
+  min-height: 138px;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 20px;
+  color: #fff;
+  background:
+    radial-gradient(circle at 82% 18%, rgb(255 255 255 / 18%), transparent 9rem),
+    linear-gradient(145deg, #164a3b, #2e7a61);
+}
+.cycle-brief-cover div { display: grid; gap: 5px; }
+.cycle-brief-cover span { color: #aed4c5; font-size: .65rem; font-weight: 850; letter-spacing: .11em; text-transform: uppercase; }
+.cycle-brief-cover strong { font-size: 1.12rem; }
+.cycle-brief-cover b { font-size: 2.1rem; letter-spacing: -.06em; }
+.cycle-brief-cover small { color: #d1e7df; font-size: .66rem; letter-spacing: .05em; }
+.cycle-brief-body { display: grid; gap: 12px; padding: 17px 18px 18px; }
+.cycle-brief-body div { display: grid; gap: 3px; }
+.cycle-brief-body span { color: var(--ink-500); font-size: .67rem; }
+.cycle-brief-body strong { font-size: .79rem; line-height: 1.4; }
+.metrics-grid,
+.action-grid { gap: 14px; }
+@media (max-width: 1220px) {
+  .dashboard-command-grid { grid-template-columns: 1fr; }
+  .dashboard-command-rail { grid-template-columns: minmax(0, 1fr) minmax(300px, .55fr); }
+}
+@media (max-width: 800px) {
+  .dashboard-command-rail { grid-template-columns: 1fr; }
+}
+@media (max-width: 760px) {
+  .dashboard-page { gap: 16px; }
+}
 </style>
