@@ -16,6 +16,7 @@ import { useRouter } from 'vue-router';
 import ActionTile from '@/components/dashboard/ActionTile.vue';
 import AlertList from '@/components/dashboard/AlertList.vue';
 import FieldOperationsMap from '@/components/dashboard/FieldOperationsMap.vue';
+import ScoutingPulse from '@/components/dashboard/ScoutingPulse.vue';
 import LoadingPanel from '@/components/common/LoadingPanel.vue';
 import MetricCard from '@/components/common/MetricCard.vue';
 import PhenologyTimeline from '@/components/phenology/PhenologyTimeline.vue';
@@ -25,6 +26,7 @@ import { useOperationalContextStore } from '@/stores/operational-context';
 import type {
   CropCycleResponse,
   DashboardAlert,
+  ScoutingObservationResponse,
   ScoutingSessionResponse,
   StageGuideStage,
   UUID,
@@ -35,6 +37,7 @@ const router = useRouter();
 const catalog = useCatalogStore();
 const operationalContext = useOperationalContextStore();
 const sessions = ref<ScoutingSessionResponse[]>([]);
+const observations = ref<ScoutingObservationResponse[]>([]);
 const stages = ref<StageGuideStage[]>([]);
 const isLoading = ref(true);
 const isRefreshingCycle = ref(false);
@@ -57,6 +60,11 @@ const totalArea = computed(() =>
 );
 const detectedCount = computed(() =>
   sessions.value.reduce((sum, session) => sum + session.detected_count, 0),
+);
+const targetNames = computed<Record<UUID, string>>(() =>
+  Object.fromEntries(
+    catalog.targets.map((target) => [target.id, catalog.targetName(target.id)]),
+  ),
 );
 const alertCount = computed(
   () => alerts.value.filter((alert) => alert.severity !== 'success').length,
@@ -133,20 +141,26 @@ async function loadCycleData(): Promise<void> {
   isRefreshingCycle.value = true;
 
   try {
-    if (!cycle) {
-      sessions.value = [];
-      stages.value = [];
-      return;
-    }
+    sessions.value = [];
+    observations.value = [];
+    stages.value = [];
+
+    if (!cycle) return;
 
     const [sessionData, stageData] = await Promise.all([
       api.listScoutingSessions(cycle.id),
       api.getStageGuide(cycle.crop_id),
       catalog.load(cycle.crop_id),
     ]);
+    const observationResults = await Promise.allSettled(
+      sessionData.map((session) => api.listObservations(session.id)),
+    );
 
     if (currentVersion !== requestVersion) return;
     sessions.value = sessionData;
+    observations.value = observationResults.flatMap((result) =>
+      result.status === 'fulfilled' ? result.value : [],
+    );
     stages.value = stageData;
   } finally {
     if (currentVersion === requestVersion) isRefreshingCycle.value = false;
@@ -204,6 +218,8 @@ onMounted(load);
       <section class="dashboard-command-grid">
         <FieldOperationsMap
           :fields="fields"
+          :observations="observations"
+          :target-names="targetNames"
           :selected-field-id="selectedField?.id"
           :detected-count="detectedCount"
           @select="selectField"
@@ -256,6 +272,13 @@ onMounted(load);
               </button>
             </div>
           </section>
+
+          <ScoutingPulse
+            :sessions="sessions"
+            :observations="observations"
+            :target-names="targetNames"
+            @open="router.push(`/app/scouting/sessions/${$event}`)"
+          />
         </aside>
       </section>
 

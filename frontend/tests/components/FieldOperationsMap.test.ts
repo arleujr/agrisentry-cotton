@@ -2,7 +2,7 @@ import { mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
 
 import FieldOperationsMap from '@/components/dashboard/FieldOperationsMap.vue';
-import type { FieldResponse } from '@/types/domain';
+import type { FieldResponse, ScoutingObservationResponse } from '@/types/domain';
 
 const fields: FieldResponse[] = [
   {
@@ -34,6 +34,22 @@ const fields: FieldResponse[] = [
     },
     current_season_code: '2026/27',
     current_cycle_status: 'PLANNED',
+  },
+];
+
+const observations: ScoutingObservationResponse[] = [
+  {
+    id: 'observation-1',
+    scouting_session_id: 'session-1',
+    biological_target_id: 'target-1',
+    observation_state: 'DETECTED',
+    observed_at: '2026-07-03T12:00:00Z',
+    point_geojson: {
+      type: 'Point',
+      coordinates: [-44.995, -14.995],
+    },
+    evidence_metadata: {},
+    measurements: [],
   },
 ];
 
@@ -77,5 +93,23 @@ describe('FieldOperationsMap', () => {
 
     await wrapper.get('[data-field-id="field-2"]').trigger('keydown', { key: 'Enter' });
     expect(wrapper.emitted('select')).toEqual([['field-2']]);
+  });
+
+  it('renders and toggles georeferenced scouting observations', async () => {
+    const wrapper = mount(FieldOperationsMap, {
+      props: {
+        fields,
+        observations,
+        targetNames: { 'target-1': 'Caruru-palmeri' },
+        selectedFieldId: 'field-1',
+      },
+    });
+
+    const marker = wrapper.get('[data-observation-id="observation-1"]');
+    expect(marker.attributes('aria-label')).toContain('Caruru-palmeri');
+    expect(marker.classes()).toContain('marker-detected');
+
+    await wrapper.get('[data-layer="scouting"]').trigger('click');
+    expect(wrapper.find('[data-observation-id="observation-1"]').exists()).toBe(false);
   });
 });

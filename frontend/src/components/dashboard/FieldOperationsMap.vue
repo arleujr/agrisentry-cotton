@@ -1,23 +1,34 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import {
   ArrowUpRight,
-  Crosshair,
   Layers3,
   MapPinned,
   ScanSearch,
 } from '@lucide/vue';
 
-import type { FieldResponse, GeoJsonGeometry, UUID } from '@/types/domain';
+import type {
+  FieldResponse,
+  GeoJsonGeometry,
+  ScoutingObservationResponse,
+  UUID,
+} from '@/types/domain';
 import { formatArea } from '@/utils/format';
 
 const props = withDefaults(
   defineProps<{
     fields: FieldResponse[];
+    observations?: ScoutingObservationResponse[];
+    targetNames?: Record<UUID, string>;
     selectedFieldId?: UUID | null;
     detectedCount?: number;
   }>(),
-  { selectedFieldId: null, detectedCount: 0 },
+  {
+    observations: () => [],
+    targetNames: () => ({}),
+    selectedFieldId: null,
+    detectedCount: 0,
+  },
 );
 
 const emit = defineEmits<{
@@ -27,6 +38,15 @@ const emit = defineEmits<{
 
 type Position = [number, number];
 
+interface Bounds {
+  minLongitude: number;
+  maxLongitude: number;
+  minLatitude: number;
+  maxLatitude: number;
+  longitudeSpan: number;
+  latitudeSpan: number;
+}
+
 interface MapFeature {
   key: string;
   field: FieldResponse;
@@ -35,16 +55,33 @@ interface MapFeature {
   centerY: number;
 }
 
+interface ObservationSource {
+  observation: ScoutingObservationResponse;
+  position: Position;
+}
+
+interface ObservationFeature extends ObservationSource {
+  x: number;
+  y: number;
+  tone: 'detected' | 'clear' | 'resolved' | 'unknown';
+  label: string;
+}
+
 const VIEWBOX_WIDTH = 1000;
 const VIEWBOX_HEIGHT = 560;
 const MAP_PADDING = 76;
+
+const showFields = ref(true);
+const showScouting = ref(true);
 
 function isPosition(value: unknown): value is Position {
   return (
     Array.isArray(value) &&
     value.length >= 2 &&
     typeof value[0] === 'number' &&
-    typeof value[1] === 'number'
+    Number.isFinite(value[0]) &&
+    typeof value[1] === 'number' &&
+    Number.isFinite(value[1])
   );
 }
 
@@ -73,6 +110,32 @@ function geometryRings(geometry: GeoJsonGeometry | null | undefined): Position[]
   return [];
 }
 
+function pointFromGeometry(
+  geometry: GeoJsonGeometry | null | undefined,
+): Position | null {
+  if (!geometry || geometry.type !== 'Point') return null;
+  return isPosition(geometry.coordinates) ? geometry.coordinates : null;
+}
+
+function observationTone(
+  state: string,
+): ObservationFeature['tone'] {
+  if (state === 'DETECTED') return 'detected';
+  if (state === 'NOT_DETECTED') return 'clear';
+  if (state === 'RESOLVED') return 'resolved';
+  return 'unknown';
+}
+
+function observationStateLabel(state: string): string {
+  const labels: Record<string, string> = {
+    DETECTED: 'detectado',
+    NOT_DETECTED: 'não detectado',
+    RESOLVED: 'resolvido',
+    UNKNOWN: 'não classificado',
+  };
+  return labels[state] ?? state.toLowerCase();
+}
+
 const sourceFeatures = computed(() =>
   props.fields.flatMap((field) =>
     geometryRings(field.boundary_geojson).map((ring, index) => ({
@@ -83,32 +146,58 @@ const sourceFeatures = computed(() =>
   ),
 );
 
-const mapFeatures = computed<MapFeature[]>(() => {
-  if (!sourceFeatures.value.length) return [];
+const observationSources = computed<ObservationSource[]>(() =>
+  props.observations.flatMap((observation) => {
+    const position = pointFromGeometry(observation.point_geojson);
+    return position ? [{ observation, position }] : [];
+  }),
+);
 
-  const positions = sourceFeatures.value.flatMap((feature) => feature.ring);
-  const longitudes = positions.map((position) => position[0]);
-  const latitudes = positions.map((position) => position[1]);
+const mapPositions = computed<Position[]>(() => [
+  ...sourceFeatures.value.flatMap((feature) => feature.ring),
+  ...observationSources.value.map((feature) => feature.position),
+]);
+
+const bounds = computed<Bounds | null>(() => {
+  if (!mapPositions.value.length) return null;
+
+  const longitudes = mapPositions.value.map((position) => position[0]);
+  const latitudes = mapPositions.value.map((position) => position[1]);
   const minLongitude = Math.min(...longitudes);
   const maxLongitude = Math.max(...longitudes);
   const minLatitude = Math.min(...latitudes);
   const maxLatitude = Math.max(...latitudes);
-  const longitudeSpan = maxLongitude - minLongitude || 1;
-  const latitudeSpan = maxLatitude - minLatitude || 1;
 
-  return sourceFeatures.value.map((feature) => {
-    const normalized = feature.ring.map(([longitude, latitude]) => ({
-      x:
-        MAP_PADDING +
-        ((longitude - minLongitude) / longitudeSpan) *
-          (VIEWBOX_WIDTH - MAP_PADDING * 2),
-      y:
-        VIEWBOX_HEIGHT -
-        MAP_PADDING -
-        ((latitude - minLatitude) / latitudeSpan) *
-          (VIEWBOX_HEIGHT - MAP_PADDING * 2),
-    }));
+  return {
+    minLongitude,
+    maxLongitude,
+    minLatitude,
+    maxLatitude,
+    longitudeSpan: maxLongitude - minLongitude || 1,
+    latitudeSpan: maxLatitude - minLatitude || 1,
+  };
+});
 
+function project([longitude, latitude]: Position): { x: number; y: number } {
+  const currentBounds = bounds.value;
+  if (!currentBounds) return { x: VIEWBOX_WIDTH / 2, y: VIEWBOX_HEIGHT / 2 };
+
+  return {
+    x:
+      MAP_PADDING +
+      ((longitude - currentBounds.minLongitude) / currentBounds.longitudeSpan) *
+        (VIEWBOX_WIDTH - MAP_PADDING * 2),
+    y:
+      VIEWBOX_HEIGHT -
+      MAP_PADDING -
+      ((latitude - currentBounds.minLatitude) / currentBounds.latitudeSpan) *
+        (VIEWBOX_HEIGHT - MAP_PADDING * 2),
+  };
+}
+
+const mapFeatures = computed<MapFeature[]>(() =>
+  sourceFeatures.value.map((feature) => {
+    const normalized = feature.ring.map(project);
     const centerX =
       normalized.reduce((sum, point) => sum + point.x, 0) / normalized.length;
     const centerY =
@@ -121,8 +210,23 @@ const mapFeatures = computed<MapFeature[]>(() => {
       centerX,
       centerY,
     };
-  });
-});
+  }),
+);
+
+const observationFeatures = computed<ObservationFeature[]>(() =>
+  observationSources.value.map((source) => {
+    const projected = project(source.position);
+    const targetName =
+      props.targetNames[source.observation.biological_target_id] ?? 'Alvo monitorado';
+
+    return {
+      ...source,
+      ...projected,
+      tone: observationTone(source.observation.observation_state),
+      label: `${targetName} · ${observationStateLabel(source.observation.observation_state)}`,
+    };
+  }),
+);
 
 const selectedField = computed(
   () =>
@@ -152,7 +256,7 @@ function handleFieldKeydown(event: KeyboardEvent, fieldId: UUID): void {
       <div>
         <span class="page-kicker"><MapPinned :size="15" /> Mapa operacional</span>
         <h2 id="operations-map-title">Visão espacial da fazenda</h2>
-        <p>Selecione um talhão para atualizar o contexto, o ciclo e as prioridades exibidas.</p>
+        <p>Selecione um talhão e acompanhe os registros georreferenciados do scouting.</p>
       </div>
       <div class="map-summary" aria-label="Resumo do mapa">
         <span><Layers3 :size="15" /> {{ mappedFieldCount }} talhões mapeados</span>
@@ -162,11 +266,11 @@ function handleFieldKeydown(event: KeyboardEvent, fieldId: UUID): void {
 
     <div class="map-canvas">
       <svg
-        v-if="mapFeatures.length"
+        v-if="mapPositions.length"
         viewBox="0 0 1000 560"
         preserveAspectRatio="xMidYMid meet"
         role="img"
-        aria-label="Mapa dos talhões cadastrados"
+        aria-label="Mapa dos talhões e observações de scouting"
       >
         <defs>
           <pattern id="operationsGrid" width="42" height="42" patternUnits="userSpaceOnUse">
@@ -191,46 +295,96 @@ function handleFieldKeydown(event: KeyboardEvent, fieldId: UUID): void {
         <path d="M0 154 C182 84 338 190 520 106 S808 54 1000 126" class="terrain-path terrain-path-soft" />
         <path d="M90 0 C176 136 104 230 216 350 S388 470 424 560" class="water-path" />
 
-        <g
-          v-for="feature in mapFeatures"
-          :key="feature.key"
-          class="field-feature"
-          :class="{ selected: feature.field.id === selectedField?.id }"
-          :data-field-id="feature.field.id"
-          role="button"
-          tabindex="0"
-          :aria-label="`Selecionar ${feature.field.name}`"
-          @click="selectField(feature.field.id)"
-          @keydown="handleFieldKeydown($event, feature.field.id)"
-        >
-          <polygon
-            :points="feature.points"
-            :fill="feature.field.id === selectedField?.id ? 'url(#mapFieldSelected)' : 'url(#mapFieldDefault)'"
-            class="field-polygon"
-            filter="url(#fieldShadow)"
-          />
-          <circle :cx="feature.centerX" :cy="feature.centerY" r="17" class="field-marker" />
-          <circle :cx="feature.centerX" :cy="feature.centerY" r="5" class="field-marker-core" />
-          <text :x="feature.centerX" :y="feature.centerY + 36" class="field-label" text-anchor="middle">
-            {{ feature.field.external_code ?? feature.field.name }}
-          </text>
+        <g v-if="showFields" class="field-layer">
+          <g
+            v-for="feature in mapFeatures"
+            :key="feature.key"
+            class="field-feature"
+            :class="{ selected: feature.field.id === selectedField?.id }"
+            :data-field-id="feature.field.id"
+            role="button"
+            tabindex="0"
+            :aria-label="`Selecionar ${feature.field.name}`"
+            @click="selectField(feature.field.id)"
+            @keydown="handleFieldKeydown($event, feature.field.id)"
+          >
+            <polygon
+              :points="feature.points"
+              :fill="feature.field.id === selectedField?.id ? 'url(#mapFieldSelected)' : 'url(#mapFieldDefault)'"
+              class="field-polygon"
+              filter="url(#fieldShadow)"
+            />
+            <circle :cx="feature.centerX" :cy="feature.centerY" r="17" class="field-marker" />
+            <circle :cx="feature.centerX" :cy="feature.centerY" r="5" class="field-marker-core" />
+            <text :x="feature.centerX" :y="feature.centerY + 36" class="field-label" text-anchor="middle">
+              {{ feature.field.external_code ?? feature.field.name }}
+            </text>
+          </g>
+        </g>
+
+        <g v-if="showScouting" class="scouting-layer">
+          <g
+            v-for="feature in observationFeatures"
+            :key="feature.observation.id"
+            class="scouting-marker"
+            :class="`marker-${feature.tone}`"
+            :data-observation-id="feature.observation.id"
+            role="img"
+            :aria-label="feature.label"
+          >
+            <title>{{ feature.label }}</title>
+            <circle
+              v-if="feature.tone === 'detected'"
+              :cx="feature.x"
+              :cy="feature.y"
+              r="25"
+              class="marker-pulse"
+            />
+            <circle :cx="feature.x" :cy="feature.y" r="15" class="marker-halo" />
+            <circle :cx="feature.x" :cy="feature.y" r="7" class="marker-core" />
+          </g>
         </g>
       </svg>
 
       <div v-else class="map-empty">
         <MapPinned :size="30" />
-        <strong>Nenhum limite espacial disponível</strong>
-        <span>Cadastre ou importe o polígono de um talhão para habilitar o mapa operacional.</span>
+        <strong>Nenhum dado espacial disponível</strong>
+        <span>Cadastre um limite de talhão ou uma observação com coordenadas para habilitar o mapa.</span>
       </div>
 
       <div class="map-toolbar" aria-label="Camadas visíveis">
-        <span class="map-layer active"><Layers3 :size="15" /> Talhões</span>
-        <span class="map-layer"><Crosshair :size="15" /> Contexto atual</span>
+        <button
+          class="map-layer"
+          :class="{ active: showFields }"
+          type="button"
+          data-layer="fields"
+          :aria-pressed="showFields"
+          @click="showFields = !showFields"
+        >
+          <Layers3 :size="15" /> Talhões
+        </button>
+        <button
+          class="map-layer"
+          :class="{ active: showScouting }"
+          type="button"
+          data-layer="scouting"
+          :aria-pressed="showScouting"
+          :disabled="!observationFeatures.length"
+          @click="showScouting = !showScouting"
+        >
+          <ScanSearch :size="15" /> Scouting · {{ observationFeatures.length }}
+        </button>
       </div>
 
       <div class="map-legend" aria-label="Legenda do mapa">
-        <span><i class="legend-swatch selected" /> Selecionado</span>
-        <span><i class="legend-swatch" /> Outros talhões</span>
+        <template v-if="showFields">
+          <span><i class="legend-swatch selected" /> Selecionado</span>
+          <span><i class="legend-swatch" /> Outros talhões</span>
+        </template>
+        <template v-if="showScouting && observationFeatures.length">
+          <span><i class="legend-point detected" /> Detectado</span>
+          <span><i class="legend-point clear" /> Sem detecção</span>
+        </template>
       </div>
 
       <article v-if="selectedField" class="map-selection">
@@ -302,8 +456,23 @@ function handleFieldKeydown(event: KeyboardEvent, fieldId: UUID): void {
 .field-marker-core { fill: #174f3f; }
 .field-feature.selected .field-marker-core { fill: #9d6818; }
 .field-label { fill: #173d32; font-size: 15px; font-weight: 850; paint-order: stroke; stroke: rgb(255 255 255 / 90%); stroke-width: 5px; stroke-linejoin: round; }
+.scouting-marker { pointer-events: none; }
+.marker-pulse { fill: rgb(184 90 42 / 13%); stroke: rgb(184 90 42 / 24%); stroke-width: 2; }
+.marker-halo { fill: rgb(255 255 255 / 88%); stroke-width: 3; vector-effect: non-scaling-stroke; }
+.marker-core { vector-effect: non-scaling-stroke; }
+.marker-detected .marker-halo { stroke: #b85a2a; }
+.marker-detected .marker-core { fill: #b85a2a; }
+.marker-clear .marker-halo { stroke: #2f8065; }
+.marker-clear .marker-core { fill: #2f8065; }
+.marker-resolved .marker-halo { stroke: #3d78a5; }
+.marker-resolved .marker-core { fill: #3d78a5; }
+.marker-unknown .marker-halo { stroke: #697a75; }
+.marker-unknown .marker-core { fill: #697a75; }
 .map-toolbar { position: absolute; top: 16px; left: 16px; display: flex; flex-wrap: wrap; gap: 7px; }
-.map-layer.active { color: var(--green-800); border-color: var(--green-200); background: rgb(243 248 246 / 90%); }
+.map-layer { cursor: pointer; transition: 150ms ease; }
+.map-layer:hover:not(:disabled) { border-color: var(--green-300); }
+.map-layer.active { color: var(--green-800); border-color: var(--green-200); background: rgb(243 248 246 / 92%); }
+.map-layer:disabled { cursor: not-allowed; opacity: .5; }
 .map-legend {
   position: absolute;
   top: 16px;
@@ -324,6 +493,9 @@ function handleFieldKeydown(event: KeyboardEvent, fieldId: UUID): void {
 .map-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .legend-swatch { width: 12px; height: 12px; border: 2px solid #fff; border-radius: 4px; background: #4e9578; box-shadow: 0 0 0 1px rgb(18 58 48 / 20%); }
 .legend-swatch.selected { background: #c58a2c; }
+.legend-point { width: 10px; height: 10px; border: 2px solid #fff; border-radius: 999px; box-shadow: 0 0 0 1px rgb(18 58 48 / 20%); }
+.legend-point.detected { background: #b85a2a; }
+.legend-point.clear { background: #2f8065; }
 .map-selection {
   position: absolute;
   right: 18px;
