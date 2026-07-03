@@ -104,7 +104,7 @@ function refresh(): void {
 .context-bar {
   position: sticky;
   z-index: 180;
-  top: 72px;
+  top: var(--topbar-height);
   display: flex;
   min-height: var(--contextbar-height);
   align-items: center;
@@ -274,7 +274,7 @@ function refresh(): void {
 
 @media (max-width: 980px) {
   .context-bar {
-    top: 72px;
+    top: var(--topbar-height);
     padding-inline: 18px;
   }
 
@@ -285,7 +285,7 @@ function refresh(): void {
 
 @media (max-width: 680px) {
   .context-bar {
-    top: 64px;
+    top: var(--topbar-height);
     gap: 12px;
     padding: 9px 14px;
   }

@@ -28,7 +28,7 @@ onMounted(() => {
 <style scoped>
 .app-shell { min-height: 100vh; }
 .app-main { min-height: 100vh; margin-left: var(--sidebar-width); }
-main { min-height: calc(100vh - 72px - var(--contextbar-height)); }
+main { min-height: calc(100vh - var(--topbar-height) - var(--contextbar-height)); }
 @media (max-width: 980px) {
   .app-main { margin-left: 0; }
 }
