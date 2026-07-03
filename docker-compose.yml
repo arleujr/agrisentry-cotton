@@ -1,0 +1,194 @@
+﻿name: agrisentry-cotton
+
+x-backend-common: &backend-common
+  image: agrisentry-cotton-backend:local
+  build:
+    context: ./backend
+    target: runtime
+  env_file:
+    - ./backend/.env
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  restart: unless-stopped
+
+services:
+  postgres:
+    image: postgis/postgis:17-3.5
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-mipd}
+      POSTGRES_USER: ${POSTGRES_USER:-mipd}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mipd}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U ${POSTGRES_USER:-mipd} -d ${POSTGRES_DB:-mipd}
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  redis:
+    image: redis:7.4-alpine
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --maxmemory-policy
+      - noeviction
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  migrate:
+    image: postgis/postgis:17-3.5
+    environment:
+      PGHOST: postgres
+      PGPORT: 5432
+      PGDATABASE: ${POSTGRES_DB:-mipd}
+      PGUSER: ${POSTGRES_USER:-mipd}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-mipd}
+    volumes:
+      - ./database:/workspace/database:ro
+      - ./scripts/database:/workspace/scripts:ro
+    command: ["bash", "/workspace/scripts/migrate.sh"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  seed:
+    image: postgis/postgis:17-3.5
+    environment:
+      PGHOST: postgres
+      PGPORT: 5432
+      PGDATABASE: ${POSTGRES_DB:-mipd}
+      PGUSER: ${POSTGRES_USER:-mipd}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-mipd}
+    volumes:
+      - ./database:/workspace/database:ro
+      - ./scripts/database:/workspace/scripts:ro
+    command: ["bash", "/workspace/scripts/seed.sh"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
+
+  api:
+    <<: *backend-common
+    command:
+      - uvicorn
+      - app.main:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+    ports:
+      - "${API_PORT:-8000}:8000"
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import urllib.request;
+          urllib.request.urlopen('http://localhost:8000/v2/health/live', timeout=3)
+      interval: 15s
+      timeout: 5s
+      retries: 20
+
+  assessment-worker:
+    <<: *backend-common
+    environment:
+      DATABASE_NULL_POOL: "true"
+    command:
+      - celery
+      - -A
+      - app.tasks.celery_app:celery_app
+      - worker
+      - --loglevel=INFO
+      - --queues=assessments
+      - --concurrency=2
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  dispatcher-worker:
+    <<: *backend-common
+    environment:
+      DATABASE_NULL_POOL: "true"
+    command:
+      - celery
+      - -A
+      - app.tasks.celery_app:celery_app
+      - worker
+      - --loglevel=INFO
+      - --queues=dispatcher
+      - --concurrency=1
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  celery-beat:
+    <<: *backend-common
+    environment:
+      DATABASE_NULL_POOL: "true"
+    command:
+      - celery
+      - -A
+      - app.tasks.celery_app:celery_app
+      - beat
+      - --loglevel=INFO
+      - --schedule=/tmp/celerybeat-schedule
+      - --pidfile=/tmp/celerybeat.pid
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      target: runtime
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8000}
+        VITE_USE_MOCK_API: ${VITE_USE_MOCK_API:-false}
+        VITE_AUTO_GUEST_LOGIN: ${VITE_AUTO_GUEST_LOGIN:-true}
+        VITE_USE_TRUSTED_HEADERS: ${VITE_USE_TRUSTED_HEADERS:-false}
+        VITE_TRUSTED_ORGANIZATION_ID: ${VITE_TRUSTED_ORGANIZATION_ID:-b2222222-2222-4222-8222-222222222222}
+        VITE_TRUSTED_USER_ID: ${VITE_TRUSTED_USER_ID:-a1111111-1111-4111-8111-111111111111}
+        VITE_REQUEST_TIMEOUT_MS: ${VITE_REQUEST_TIMEOUT_MS:-15000}
+    ports:
+      - "${FRONTEND_PORT:-5173}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:
+

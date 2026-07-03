@@ -1,0 +1,87 @@
+name: Database CI
+
+on:
+  push:
+    paths:
+      - "database/**"
+      - "scripts/database/**"
+      - ".github/workflows/database.yml"
+  pull_request:
+    paths:
+      - "database/**"
+      - "scripts/database/**"
+      - ".github/workflows/database.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  migrate-and-seed:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgis/postgis:17-3.5
+        env:
+          POSTGRES_DB: mipd
+          POSTGRES_USER: mipd
+          POSTGRES_PASSWORD: mipd
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U mipd -d mipd"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGDATABASE: mipd
+      PGUSER: mipd
+      PGPASSWORD: mipd
+      MIGRATION_DIR: ${{ github.workspace }}/database/migrations
+      SEED_FILE: ${{ github.workspace }}/database/seeds/040_v2_demo_operational_education.sql
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client
+
+      - name: Apply migrations
+        run: bash scripts/database/migrate.sh
+
+      - name: Apply demonstration seed
+        run: bash scripts/database/seed.sh
+
+      - name: Smoke assertions
+        run: |
+          psql --set ON_ERROR_STOP=1 <<'SQL'
+          SELECT version
+          FROM audit.schema_migrations
+          WHERE version IN (
+            '039_v2_operational_api_education',
+            '041_v2_mipd_schema_permissions'
+          )
+          ORDER BY version;
+
+          DO $$
+          BEGIN
+            IF to_regclass('education.knowledge_articles') IS NULL THEN
+              RAISE EXCEPTION 'education.knowledge_articles was not created';
+            END IF;
+
+            IF NOT EXISTS (
+              SELECT 1
+              FROM mipd.organizations
+              WHERE slug = 'agrisentry-demo'
+            ) THEN
+              RAISE EXCEPTION 'Demonstration organization was not seeded';
+            END IF;
+          END;
+          $$;
+          SQL

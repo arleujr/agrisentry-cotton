@@ -1,0 +1,28 @@
+name: Dado ou regra agronômica
+about: Propor inclusão ou correção de catálogo técnico
+labels: [catalog, agronomy-review]
+body:
+  - type: input
+    attributes:
+      label: Entidade
+      description: Alvo, cultivar, ingrediente, regra, artigo etc.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Alteração proposta
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Fonte primária
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Jurisdição e vigência
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Evidências e observações

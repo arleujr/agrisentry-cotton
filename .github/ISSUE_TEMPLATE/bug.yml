@@ -1,0 +1,22 @@
+name: Bug
+about: Relatar comportamento incorreto
+labels: [bug]
+body:
+  - type: textarea
+    attributes:
+      label: Problema
+      description: O que aconteceu?
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Como reproduzir
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Versão ou commit
+  - type: textarea
+    attributes:
+      label: Logs
+      render: shell

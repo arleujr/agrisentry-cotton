@@ -1,0 +1,56 @@
+# Environment and secrets
+.env
+.env.*
+!.env.example
+!**/.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+
+# Node/Vue
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+frontend/coverage/
+npm-debug.log*
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local data and logs
+*.log
+.coverage
+htmlcov/
+postgres-data/
+redis-data/
+.minio-data/
+
+# Migration repair backups from pre-5C installations
+*.pre-postgis-fix.bak
+*_ERRO.ps1
+# Local migration and installation repair artifacts
+fix_*.ps1
+repair_*.ps1
+apply_mipd_permissions_and_seed.ps1
+bootstrap_local_fixed.ps1
+
+Dockerfile.*.fixed
+Dockerfile.backend.test
+Dockerfile.backend.test.cache-fixed
+
+frontend-build.log
+*.openai-backup.json
+*.pre-postgis-fix.bak
+*_ERRO.ps1
