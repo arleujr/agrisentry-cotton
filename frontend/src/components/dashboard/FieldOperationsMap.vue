@@ -440,7 +440,7 @@ function handleFieldKeydown(event: KeyboardEvent, fieldId: UUID): void {
     radial-gradient(circle at 74% 18%, rgb(255 255 255 / 70%), transparent 20rem),
     linear-gradient(145deg, #eaf2ee, #dfece7);
 }
-.map-canvas svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.map-canvas > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .map-background { fill: #e8f1ed; }
 .map-grid-line { fill: none; stroke: rgb(28 91 71 / 9%); stroke-width: 1; }
 .terrain-path { fill: none; stroke: rgb(55 111 91 / 16%); stroke-width: 2.5; stroke-dasharray: 10 8; }

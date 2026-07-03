@@ -15,6 +15,7 @@ import { useRouter } from 'vue-router';
 
 import ActionTile from '@/components/dashboard/ActionTile.vue';
 import AlertList from '@/components/dashboard/AlertList.vue';
+import FieldDecisionCenter from '@/components/dashboard/FieldDecisionCenter.vue';
 import FieldOperationsMap from '@/components/dashboard/FieldOperationsMap.vue';
 import ScoutingPulse from '@/components/dashboard/ScoutingPulse.vue';
 import LoadingPanel from '@/components/common/LoadingPanel.vue';
@@ -32,6 +33,7 @@ import type {
   UUID,
 } from '@/types/domain';
 import { compactNumber, formatArea } from '@/utils/format';
+import { localizedText } from '@/utils/i18n';
 
 const router = useRouter();
 const catalog = useCatalogStore();
@@ -69,6 +71,35 @@ const targetNames = computed<Record<UUID, string>>(() =>
 const alertCount = computed(
   () => alerts.value.filter((alert) => alert.severity !== 'success').length,
 );
+
+const currentStage = computed(() => {
+  const dae = activeCycle.value?.dae;
+  if (dae === null || dae === undefined) return null;
+
+  return (
+    stages.value.find((stage) => {
+      const afterStart = stage.dae_start === null || stage.dae_start === undefined || dae >= stage.dae_start;
+      const beforeEnd = stage.dae_end === null || stage.dae_end === undefined || dae <= stage.dae_end;
+      return afterStart && beforeEnd;
+    }) ?? null
+  );
+});
+
+const currentStageName = computed(() =>
+  localizedText(currentStage.value?.names_i18n, 'pt-BR', 'Estádio não definido'),
+);
+
+function navigateDecision(destination: 'cycle' | 'phenology' | 'scouting' | 'auditor' | 'stewardship'): void {
+  const destinations = {
+    cycle: activeCycle.value ? `/app/crop-cycles/${activeCycle.value.id}` : '/app/crop-cycles',
+    phenology: '/app/education/stages',
+    scouting: sessions.value.length ? '/app/scouting' : '/app/scouting/new',
+    auditor: '/app/auditor',
+    stewardship: '/app/stewardship',
+  };
+
+  void router.push(destinations[destination]);
+}
 
 const alerts = computed<DashboardAlert[]>(() => {
   const result: DashboardAlert[] = [];
@@ -311,6 +342,17 @@ onMounted(load);
           tone="neutral"
         />
       </section>
+
+      <FieldDecisionCenter
+        :context-ready="Boolean(selectedField && activeCycle)"
+        :season-code="activeCycle?.season_code"
+        :dae="activeCycle?.dae"
+        :stage-name="currentStageName"
+        :observation-count="observations.length"
+        :detected-count="detectedCount"
+        :has-technology-stack="Boolean(activeCycle?.technology_stack_id)"
+        @navigate="navigateDecision"
+      />
 
       <PhenologyTimeline
         v-if="stages.length"
