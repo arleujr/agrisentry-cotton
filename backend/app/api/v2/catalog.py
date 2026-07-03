@@ -338,8 +338,8 @@ async def list_biological_targets(
                 target.catalog_version
             FROM agronomy.current_biological_targets AS target
             WHERE (
-                :category IS NULL
-                OR target.category::TEXT = :category
+                CAST(:category AS TEXT) IS NULL
+                OR target.category::TEXT = CAST(:category AS TEXT)
             )
               AND (
                   CAST(:crop_id AS UUID) IS NULL

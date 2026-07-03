@@ -52,8 +52,8 @@ async def list_stage_guide_rows(
                       OR crop_stage_id = CAST(:crop_stage_id AS UUID)
                   )
                   AND (
-                      :target_category IS NULL
-                      OR target_category::TEXT = :target_category
+                      CAST(:target_category AS TEXT) IS NULL
+                      OR target_category::TEXT = CAST(:target_category AS TEXT)
                   )
                 ORDER BY
                     stage_display_order,
