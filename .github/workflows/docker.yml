@@ -18,7 +18,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Build backend image
         run: docker build --target runtime -t agrisentry-backend-ci ./backend
