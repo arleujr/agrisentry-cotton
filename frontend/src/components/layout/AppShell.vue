@@ -1,6 +1,17 @@
 <script setup lang="ts">
+import { onMounted } from 'vue';
+
+import { useOperationalContextStore } from '@/stores/operational-context';
+
 import AppSidebar from './AppSidebar.vue';
 import AppTopbar from './AppTopbar.vue';
+import OperationalContextBar from './OperationalContextBar.vue';
+
+const operationalContext = useOperationalContextStore();
+
+onMounted(() => {
+  void operationalContext.load();
+});
 </script>
 
 <template>
@@ -8,6 +19,7 @@ import AppTopbar from './AppTopbar.vue';
     <AppSidebar />
     <div class="app-main">
       <AppTopbar />
+      <OperationalContextBar />
       <main><RouterView /></main>
     </div>
   </div>
@@ -16,7 +28,7 @@ import AppTopbar from './AppTopbar.vue';
 <style scoped>
 .app-shell { min-height: 100vh; }
 .app-main { min-height: 100vh; margin-left: var(--sidebar-width); }
-main { min-height: calc(100vh - 72px); }
+main { min-height: calc(100vh - 72px - var(--contextbar-height)); }
 @media (max-width: 980px) {
   .app-main { margin-left: 0; }
 }

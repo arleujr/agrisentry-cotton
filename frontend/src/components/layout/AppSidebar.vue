@@ -12,28 +12,63 @@ import {
   Sprout,
   X,
 } from '@lucide/vue';
+import { computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
 import BrandLogo from '@/components/common/BrandLogo.vue';
 import { useAuthStore } from '@/stores/auth';
+import { useOperationalContextStore } from '@/stores/operational-context';
 import { useUiStore } from '@/stores/ui';
 
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
+const context = useOperationalContextStore();
 const ui = useUiStore();
 
-const navigation = [
-  { label: 'Visão geral', icon: Gauge, to: '/app' },
-  { label: 'Talhões', icon: MapPinned, to: '/app/fields' },
-  { label: 'Ciclos agrícolas', icon: Sprout, to: '/app/crop-cycles' },
-  { label: 'Scouting', icon: Microscope, to: '/app/scouting' },
-  { label: 'Auditor Técnico', icon: ClipboardCheck, to: '/app/auditor' },
-  { label: 'Stewardship', icon: ShieldCheck, to: '/app/stewardship' },
-  { label: 'Guia fenológico', icon: Leaf, to: '/app/education/stages' },
-  { label: 'Catálogo de alvos', icon: Bug, to: '/app/catalog/targets' },
-  { label: 'Biblioteca técnica', icon: BookOpenText, to: '/app/catalog/library' },
+const navigationSections = [
+  {
+    label: 'Operação',
+    items: [
+      { label: 'Visão geral', icon: Gauge, to: '/app' },
+      { label: 'Talhões', icon: MapPinned, to: '/app/fields' },
+      { label: 'Ciclos agrícolas', icon: Sprout, to: '/app/crop-cycles' },
+      { label: 'Scouting', icon: Microscope, to: '/app/scouting' },
+    ],
+  },
+  {
+    label: 'Decisão',
+    items: [
+      { label: 'Auditor Técnico', icon: ClipboardCheck, to: '/app/auditor' },
+    ],
+  },
+  {
+    label: 'Manejo',
+    items: [
+      { label: 'Stewardship', icon: ShieldCheck, to: '/app/stewardship' },
+    ],
+  },
+  {
+    label: 'Conhecimento',
+    items: [
+      { label: 'Guia fenológico', icon: Leaf, to: '/app/education/stages' },
+      { label: 'Catálogo de alvos', icon: Bug, to: '/app/catalog/targets' },
+      { label: 'Biblioteca técnica', icon: BookOpenText, to: '/app/catalog/library' },
+    ],
+  },
 ];
+
+const workspaceTitle = computed(
+  () => context.selectedField?.name ?? 'AgriSentry Demo',
+);
+
+const workspaceDescription = computed(() => {
+  if (context.isLoading) return 'Carregando contexto...';
+  if (context.selectedCropCycle) {
+    return `${context.selectedCropCycle.season_code} · ${context.selectedCropCycle.status}`;
+  }
+  return 'Selecione um ciclo agrícola';
+});
 
 function isActive(to: string): boolean {
   if (to === '/app') return route.path === '/app';
@@ -46,6 +81,7 @@ function navigate(to: string): void {
 }
 
 function logout(): void {
+  context.clear();
   auth.logout();
   ui.closeSidebar();
   void router.push('/login');
@@ -62,23 +98,30 @@ function logout(): void {
     </div>
 
     <div class="workspace-card">
-      <span class="workspace-label">Workspace</span>
-      <strong>AgriSentry Demo</strong>
-      <small>Tenant corporativo</small>
+      <span class="workspace-label">Contexto atual</span>
+      <strong>{{ workspaceTitle }}</strong>
+      <small>{{ workspaceDescription }}</small>
     </div>
 
     <nav class="sidebar-nav" aria-label="Navegação principal">
-      <button
-        v-for="item in navigation"
-        :key="item.to"
-        class="nav-item"
-        :class="{ active: isActive(item.to) }"
-        type="button"
-        @click="navigate(item.to)"
+      <section
+        v-for="section in navigationSections"
+        :key="section.label"
+        class="nav-section"
       >
-        <component :is="item.icon" :size="19" />
-        <span>{{ item.label }}</span>
-      </button>
+        <span class="nav-section-label">{{ section.label }}</span>
+        <button
+          v-for="item in section.items"
+          :key="item.to"
+          class="nav-item"
+          :class="{ active: isActive(item.to) }"
+          type="button"
+          @click="navigate(item.to)"
+        >
+          <component :is="item.icon" :size="19" />
+          <span>{{ item.label }}</span>
+        </button>
+      </section>
     </nav>
 
     <div class="sidebar-footer">
@@ -139,8 +182,19 @@ function logout(): void {
   border-radius: 14px;
   background: rgb(255 255 255 / 6%);
 }
-.workspace-card strong { font-size: .88rem; }
-.workspace-card small { color: #a8c8bc; font-size: .74rem; }
+.workspace-card strong {
+  overflow: hidden;
+  font-size: .88rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.workspace-card small {
+  overflow: hidden;
+  color: #a8c8bc;
+  font-size: .74rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .workspace-label {
   color: #7eb09f;
   font-size: .66rem;
@@ -150,13 +204,25 @@ function logout(): void {
 }
 .sidebar-nav {
   display: grid;
-  gap: 5px;
+  gap: 14px;
   overflow-y: auto;
   padding: 2px 0 16px;
 }
+.nav-section {
+  display: grid;
+  gap: 5px;
+}
+.nav-section-label {
+  padding: 0 13px 4px;
+  color: #6f9d8c;
+  font-size: .62rem;
+  font-weight: 850;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+}
 .nav-item {
   display: flex;
-  min-height: 44px;
+  min-height: 42px;
   align-items: center;
   gap: 12px;
   padding: 0 13px;
@@ -176,7 +242,7 @@ function logout(): void {
   background: linear-gradient(135deg, rgb(71 151 121 / 46%), rgb(52 122 97 / 25%));
   box-shadow: inset 0 0 0 1px rgb(151 208 188 / 16%);
 }
-.nav-item span { font-size: .86rem; font-weight: 700; }
+.nav-item span { font-size: .84rem; font-weight: 700; }
 .sidebar-footer {
   display: flex;
   align-items: center;

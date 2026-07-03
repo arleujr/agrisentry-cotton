@@ -34,6 +34,7 @@
   --radius-md: 16px;
   --radius-lg: 24px;
   --sidebar-width: 272px;
+  --contextbar-height: 64px;
 }
 
 * {
