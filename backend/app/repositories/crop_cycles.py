@@ -234,7 +234,10 @@ async def list_crop_cycles(
                              - (cycle.emergence_at AT TIME ZONE cycle.timezone)::DATE
                     END AS dae
                 FROM tenant.field_crop_cycles AS cycle
-                WHERE (:field_id IS NULL OR cycle.field_id = :field_id)
+                WHERE (
+                 CAST(:field_id AS UUID) IS NULL
+                 OR cycle.field_id = CAST(:field_id AS UUID)
+                )             
                 ORDER BY cycle.created_at DESC
                 LIMIT :limit
                 OFFSET :offset
