@@ -18,7 +18,7 @@ dependencies = [
   "redis>=5.2,<7",
   "PyJWT>=2.10,<3",
   "orjson>=3.10,<4",
-  "structlog>=25.1,<26",
+  "structlog>=25.1,<27",
   "httpx>=0.28,<1",
 ]
 
