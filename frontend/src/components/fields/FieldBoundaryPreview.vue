@@ -58,7 +58,7 @@ const polygon = computed(() => points.value.map((point) => `${point.x},${point.y
     radial-gradient(circle at 20% 20%, rgb(137 189 169 / 38%), transparent 18rem),
     linear-gradient(145deg, #edf5f1, #e7f0ec);
 }
-svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.boundary-preview > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .grid-layer { color: rgb(37 88 72 / 12%); }
 .terrain-line { fill: none; stroke: rgb(36 101 83 / 15%); stroke-width: 1; }
 .terrain-light { stroke: rgb(255 255 255 / 55%); }

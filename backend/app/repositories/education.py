@@ -48,12 +48,12 @@ async def list_stage_guide_rows(
                 FROM education.stage_guide_view
                 WHERE crop_id = :crop_id
                   AND (
-                      :crop_stage_id IS NULL
-                      OR crop_stage_id = :crop_stage_id
+                      CAST(:crop_stage_id AS UUID) IS NULL
+                      OR crop_stage_id = CAST(:crop_stage_id AS UUID)
                   )
                   AND (
-                      :target_category IS NULL
-                      OR target_category::TEXT = :target_category
+                      CAST(:target_category AS TEXT) IS NULL
+                      OR target_category::TEXT = CAST(:target_category AS TEXT)
                   )
                 ORDER BY
                     stage_display_order,
@@ -143,7 +143,7 @@ async def get_target_detail(
                     key_points
                 FROM education.current_articles
                 WHERE biological_target_id = :target_id
-                  AND (:crop_id IS NULL OR crop_id = :crop_id)
+                  AND (CAST(:crop_id AS UUID) IS NULL OR crop_id = CAST(:crop_id AS UUID))
                 ORDER BY article_kind, slug
                 """
             ),
@@ -176,7 +176,7 @@ async def get_target_detail(
                 JOIN agronomy.control_methods AS method
                   ON method.id = action.control_method_id
                 WHERE relation.biological_target_id = :target_id
-                  AND (:crop_id IS NULL OR relation.crop_id = :crop_id)
+                  AND (CAST(:crop_id AS UUID) IS NULL OR relation.crop_id = CAST(:crop_id AS UUID))
                   AND rule.status = 'PUBLISHED'
                   AND (
                       rule.valid_from IS NULL
@@ -224,7 +224,10 @@ async def get_target_detail(
                 JOIN catalog.product_registrations AS registration
                   ON registration.id = label.product_registration_id
                 WHERE use_pattern.biological_target_id = :target_id
-                  AND (:crop_id IS NULL OR use_pattern.crop_id = :crop_id)
+                  AND (
+                      CAST(:crop_id AS UUID) IS NULL
+                      OR use_pattern.crop_id = CAST(:crop_id AS UUID)
+                  )
                   AND use_pattern.status = 'PUBLISHED'
                   AND label.status = 'PUBLISHED'
                   AND registration.status = 'ACTIVE'

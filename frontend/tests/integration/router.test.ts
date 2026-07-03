@@ -27,6 +27,26 @@ describe('application routes', () => {
     }
   });
 
+
+  it('provides product section metadata for the premium shell', () => {
+    const dashboard = router.getRoutes().find((route) => route.name === 'dashboard');
+    const auditor = router.getRoutes().find((route) => route.name === 'auditor');
+    const library = router.getRoutes().find((route) => route.name === 'library');
+
+    expect(dashboard?.meta).toMatchObject({
+      title: 'Visão geral',
+      section: 'Operação',
+    });
+    expect(auditor?.meta).toMatchObject({
+      title: 'Auditor Técnico',
+      section: 'Decisão',
+    });
+    expect(library?.meta).toMatchObject({
+      title: 'Biblioteca técnica',
+      section: 'Conhecimento',
+    });
+  });
+
   it('contains a not-found route', () => {
     expect(
       router.getRoutes().some((route) => route.name === 'not-found'),
